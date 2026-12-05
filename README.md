@@ -13,6 +13,8 @@ joins the two remaining parts. It also trims edges.
   inside the strip to move both lines together. **Apply** removes the strip and
   joins the top and bottom parts.
 - **Cut columns ↔**: works the same way, for a vertical strip.
+- After **Apply** the result is shown without an overlay. Tap a mode button to
+  start the next edit.
 - Pinch to zoom and drag to pan. Double-tap to zoom in, and double-tap again to fit
   the whole image. Zooming keeps the cut lines and the joined result in place, so
   you can work your way down a long screenshot.

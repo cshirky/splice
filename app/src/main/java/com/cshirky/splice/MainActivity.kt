@@ -158,6 +158,7 @@ class MainActivity : Activity() {
                     undoStack.clear()
                     savedUri = null
                     editor.setImage(bmp)
+                    editor.showSelection = true
                     refreshUi()
                 }
             } catch (e: Throwable) {
@@ -181,8 +182,13 @@ class MainActivity : Activity() {
 
     private fun setMode(mode: EditorView.Mode) {
         editor.mode = mode
+        refreshUi()
+    }
+
+    /** Highlight the active mode's button; none while the overlay is hidden. */
+    private fun refreshModeButtons() {
         modeButtons.forEach { (m, b) ->
-            val on = m == mode
+            val on = editor.showSelection && m == editor.mode
             val tint = when {
                 !on -> Color.rgb(0x33, 0x33, 0x33)
                 m == EditorView.Mode.TRIM -> Color.rgb(0x02, 0x77, 0xBD)
@@ -191,7 +197,6 @@ class MainActivity : Activity() {
             b.backgroundTintList = ColorStateList.valueOf(tint)
             b.setTextColor(if (on) Color.WHITE else Color.rgb(0xBB, 0xBB, 0xBB))
         }
-        refreshUi()
     }
 
     private fun apply() {
@@ -224,6 +229,8 @@ class MainActivity : Activity() {
         pushUndo(img)
         savedUri = null
         editor.setImage(result, keepView = true, shiftX = shiftX, shiftY = shiftY)
+        // Show the result clean; another edit starts only when a mode is chosen.
+        editor.showSelection = false
         refreshUi()
     }
 
@@ -240,6 +247,7 @@ class MainActivity : Activity() {
         val prev = undoStack.removeLastOrNull() ?: return
         savedUri = null
         editor.setImage(prev, keepView = true)
+        editor.showSelection = false
         refreshUi()
     }
 
@@ -252,7 +260,9 @@ class MainActivity : Activity() {
         btnUndo.isEnabled = undoStack.isNotEmpty()
         btnSave.isEnabled = has
         btnShare.isEnabled = has
-        btnReset.isEnabled = has
+        btnReset.isEnabled = has && editor.showSelection
+        btnReset.alpha = if (btnReset.isEnabled) 1f else 0.4f
+        refreshModeButtons()
         btnApply.isEnabled = when (editor.mode) {
             EditorView.Mode.TRIM -> editor.trimRect() != null
             else -> editor.cutRange() != null

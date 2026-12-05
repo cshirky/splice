@@ -36,7 +36,19 @@ class EditorView(context: Context, attrs: AttributeSet? = null) : View(context, 
     var mode = Mode.TRIM
         set(value) {
             field = value
+            showSelection = true
             resetSelection()
+        }
+
+    /**
+     * Whether the trim/cut overlay is shown and editable. Turned off after an edit is
+     * applied, so the result is shown clean; choosing a mode (setting [mode]) turns it back on.
+     * While off, touches only zoom and pan.
+     */
+    var showSelection = true
+        set(value) {
+            field = value
+            notifyChanged()
         }
 
     var image: Bitmap? = null
@@ -100,6 +112,7 @@ class EditorView(context: Context, attrs: AttributeSet? = null) : View(context, 
 
     /** Integer trim rectangle, or null if it covers the whole image. */
     fun trimRect(): Rect? {
+        if (!showSelection || mode != Mode.TRIM) return null
         val img = image ?: return null
         val r = Rect(trimL.roundToInt(), trimT.roundToInt(), trimR.roundToInt(), trimB.roundToInt())
         r.intersect(0, 0, img.width, img.height)
@@ -110,6 +123,7 @@ class EditorView(context: Context, attrs: AttributeSet? = null) : View(context, 
 
     /** Integer [start, end) band to delete, or null if empty / the whole image. */
     fun cutRange(): IntRange? {
+        if (!showSelection || mode == Mode.TRIM) return null
         val img = image ?: return null
         val limit = if (mode == Mode.CUT_ROWS) img.height else img.width
         val a = cutA.roundToInt().coerceIn(0, limit)
@@ -120,6 +134,7 @@ class EditorView(context: Context, attrs: AttributeSet? = null) : View(context, 
 
     fun describe(): String {
         val img = image ?: return "Open an image to begin"
+        if (!showSelection) return "Choose Trim, Cut rows or Cut columns for another edit"
         return when (mode) {
             Mode.TRIM -> {
                 val r = trimRect()
@@ -224,6 +239,7 @@ class EditorView(context: Context, attrs: AttributeSet? = null) : View(context, 
         val ir = tx + img.width * scale
         val ib = ty + img.height * scale
 
+        if (!showSelection) return
         when (mode) {
             Mode.TRIM -> drawTrim(canvas, il, it, ir, ib)
             Mode.CUT_ROWS -> drawCutRows(canvas, il, ir)
@@ -442,6 +458,7 @@ class EditorView(context: Context, attrs: AttributeSet? = null) : View(context, 
     }
 
     private fun hitTest(x: Float, y: Float): Grab {
+        if (!showSelection) return Grab.PAN
         when (mode) {
             Mode.TRIM -> {
                 val l = sx(trimL); val t = sy(trimT); val r = sx(trimR); val b = sy(trimB)
