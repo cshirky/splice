@@ -134,7 +134,7 @@ class EditorView(context: Context, attrs: AttributeSet? = null) : View(context, 
 
     fun describe(): String {
         val img = image ?: return "Open an image to begin"
-        if (!showSelection) return "Choose Trim, Cut rows or Cut columns for another edit"
+        if (!showSelection) return "Choose Trim edges, Horizontal or Vertical for another edit"
         return when (mode) {
             Mode.TRIM -> {
                 val r = trimRect()
@@ -143,12 +143,14 @@ class EditorView(context: Context, attrs: AttributeSet? = null) : View(context, 
             }
             Mode.CUT_ROWS, Mode.CUT_COLS -> {
                 val r = cutRange()
-                val what = if (mode == Mode.CUT_ROWS) "rows" else "columns"
+                val horiz = mode == Mode.CUT_ROWS
                 if (r == null) "Drag the two lines around the part to remove"
                 else {
                     val n = r.last - r.first + 1
-                    val left = (if (mode == Mode.CUT_ROWS) img.height else img.width) - n
-                    "Remove $what ${r.first}–${r.last + 1} ($n px) → $left px left"
+                    val left = (if (horiz) img.height else img.width) - n
+                    val band = if (horiz) "horizontal" else "vertical"
+                    val dim = if (horiz) "tall" else "wide"
+                    "Cut $band band ${r.first}–${r.last + 1} ($n px) → $left px $dim"
                 }
             }
         }

@@ -6,8 +6,8 @@
     <string name="save">Save</string>
     <string name="share">Share</string>
     <string name="mode_trim">Trim edges</string>
-    <string name="mode_rows">Cut rows ↕</string>
-    <string name="mode_cols">Cut columns ↔</string>
+    <string name="mode_rows">Horizontal</string>
+    <string name="mode_cols">Vertical</string>
     <string name="reset">Reset</string>
     <string name="apply">Apply</string>
     <string name="empty_hint">Tap Open to choose an image,\nor share a screenshot to Splice.\n\nPinch to zoom, drag to pan,\ndouble-tap to zoom in / fit.</string>

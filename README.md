@@ -9,10 +9,10 @@ joins the two remaining parts. It also trims edges.
 - **Open** an image, or share a screenshot to Splice from the gallery or the
   screenshot preview. "Open with" and "Edit with" also work.
 - **Trim edges**: drag the four edges or corners inward, then tap **Apply**.
-- **Cut rows ↕**: drag the two red lines so they surround the unwanted strip. Drag
+- **Horizontal**: drag the two red lines so they surround the unwanted strip. Drag
   inside the strip to move both lines together. **Apply** removes the strip and
   joins the top and bottom parts.
-- **Cut columns ↔**: works the same way, for a vertical strip.
+- **Vertical**: works the same way, for a vertical strip.
 - After **Apply** the result is shown without an overlay. Tap a mode button to
   start the next edit.
 - Pinch to zoom and drag to pan. Double-tap to zoom in, and double-tap again to fit
