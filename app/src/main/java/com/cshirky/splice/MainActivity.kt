@@ -28,6 +28,14 @@ import java.util.concurrent.Executors
 class MainActivity : Activity() {
 
     private lateinit var editor: EditorView
+    private lateinit var joiner: JoinView
+    private lateinit var editPanel: View
+    private lateinit var joinPanel: View
+    private lateinit var btnOpen: Button
+    private lateinit var btnCancel: Button
+    private lateinit var btnJoinVertical: Button
+    private lateinit var btnJoinHorizontal: Button
+    private lateinit var btnJoinImages: List<Button>
     private lateinit var txtInfo: TextView
     private lateinit var txtSize: TextView
     private lateinit var txtEmpty: TextView
@@ -38,7 +46,20 @@ class MainActivity : Activity() {
     private lateinit var btnReset: Button
     private lateinit var modeButtons: Map<EditorView.Mode, Button>
 
-    private val undoStack = ArrayDeque<Bitmap>()
+    /**
+     * What Undo goes back to. [join] is set when the edit was a join, so undoing it reopens the
+     * join screen as it was; [image] is null if nothing was open in the editor before that.
+     */
+    private class Snapshot(val image: Bitmap?, val name: String, val isJpeg: Boolean, val join: JoinState?) {
+        val bytes = (listOf(image) + join?.images.orEmpty().map { it?.bitmap })
+            .sumOf { it?.allocationByteCount?.toLong() ?: 0L }
+    }
+
+    private val undoStack = ArrayDeque<Snapshot>()
+    /** True while the join screen is shown in place of the editor. */
+    private var joining = false
+    /** True while two images are being combined in the background. */
+    private var combining = false
     private var sourceName = "image"
     private var sourceIsJpeg = false
     /** Saved copy of the current image, so Share doesn't save the same picture twice. */
@@ -60,6 +81,14 @@ class MainActivity : Activity() {
         }
 
         editor = findViewById(R.id.editor)
+        joiner = findViewById(R.id.joiner)
+        editPanel = findViewById(R.id.editPanel)
+        joinPanel = findViewById(R.id.joinPanel)
+        btnOpen = findViewById(R.id.btnOpen)
+        btnCancel = findViewById(R.id.btnCancel)
+        btnJoinVertical = findViewById(R.id.btnJoinVertical)
+        btnJoinHorizontal = findViewById(R.id.btnJoinHorizontal)
+        btnJoinImages = listOf(findViewById(R.id.btnJoinImage1), findViewById(R.id.btnJoinImage2))
         txtInfo = findViewById(R.id.txtInfo)
         txtSize = findViewById(R.id.txtSize)
         txtEmpty = findViewById(R.id.txtEmpty)
@@ -74,14 +103,20 @@ class MainActivity : Activity() {
             EditorView.Mode.CUT_COLS to findViewById(R.id.btnModeCols),
         )
 
-        findViewById<Button>(R.id.btnOpen).setOnClickListener { pickImage() }
+        btnOpen.setOnClickListener { pickImage(REQ_PICK) }
         btnUndo.setOnClickListener { undo() }
         btnSave.setOnClickListener { save(thenShare = false) }
         btnShare.setOnClickListener { save(thenShare = true) }
-        btnApply.setOnClickListener { apply() }
-        btnReset.setOnClickListener { editor.resetSelection() }
+        btnApply.setOnClickListener { if (joining) combine() else apply() }
+        btnReset.setOnClickListener { if (joining) joiner.resetPlacement() else editor.resetSelection() }
         modeButtons.forEach { (mode, b) -> b.setOnClickListener { setMode(mode) } }
+        findViewById<Button>(R.id.btnModeJoin).setOnClickListener { startJoin() }
+        btnCancel.setOnClickListener { endJoin() }
+        btnJoinVertical.setOnClickListener { joiner.vertical = true }
+        btnJoinHorizontal.setOnClickListener { joiner.vertical = false }
+        btnJoinImages.forEachIndexed { i, b -> b.setOnClickListener { pickImage(REQ_JOIN + i) } }
         editor.onSelectionChanged = { refreshUi() }
+        joiner.onChanged = { refreshUi() }
 
         setMode(EditorView.Mode.TRIM)
         handleIntent(intent)
@@ -90,6 +125,16 @@ class MainActivity : Activity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleIntent(intent)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (joining) {
+            if (!combining) endJoin()
+        } else {
+            @Suppress("DEPRECATION")
+            super.onBackPressed()
+        }
     }
 
     override fun onDestroy() {
@@ -110,7 +155,7 @@ class MainActivity : Activity() {
         if (uri != null) load(uri)
     }
 
-    private fun pickImage() {
+    private fun pickImage(request: Int) {
         val intent = if (Build.VERSION.SDK_INT >= 33) {
             Intent(MediaStore.ACTION_PICK_IMAGES).setType("image/*")
         } else {
@@ -118,12 +163,12 @@ class MainActivity : Activity() {
         }
         try {
             @Suppress("DEPRECATION")
-            startActivityForResult(intent, REQ_PICK)
+            startActivityForResult(intent, request)
         } catch (e: Exception) {
             @Suppress("DEPRECATION")
             startActivityForResult(
                 Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"),
-                REQ_PICK
+                request
             )
         }
     }
@@ -132,10 +177,38 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == REQ_PICK && resultCode == RESULT_OK) data?.data?.let { load(it) }
+        val uri = data?.data
+        if (resultCode != RESULT_OK || uri == null) return
+        when (requestCode) {
+            REQ_PICK -> load(uri)
+            REQ_JOIN, REQ_JOIN + 1 -> {
+                // The app may have been restarted while the picker was open.
+                if (!joining) startJoin()
+                loadForJoin(uri, requestCode - REQ_JOIN)
+            }
+        }
     }
 
-    private fun load(uri: Uri) {
+    /** Open an image in the editor, replacing whatever was there. */
+    private fun load(uri: Uri) = decode(uri) { img ->
+        joining = false
+        joiner.clear()
+        sourceName = img.name
+        sourceIsJpeg = img.isJpeg
+        undoStack.clear()
+        savedUri = null
+        editor.setImage(img.bitmap)
+        editor.showSelection = true
+        refreshUi()
+    }
+
+    /** Use an image as image 1 (index 0) or image 2 (index 1) of a join. */
+    private fun loadForJoin(uri: Uri, index: Int) = decode(uri) { img ->
+        if (joining) joiner.setImage(index, img)
+    }
+
+    /** Decode in the background, then call [onLoaded] on the main thread. */
+    private fun decode(uri: Uri, onLoaded: (JoinImage) -> Unit) {
         txtInfo.text = "Loading…"
         io.execute {
             try {
@@ -149,18 +222,12 @@ class MainActivity : Activity() {
                     val px = info.size.width.toLong() * info.size.height
                     if (px > 80_000_000L) dec.setTargetSampleSize(2)
                 }.let { if (it.config != Bitmap.Config.ARGB_8888) it.copy(Bitmap.Config.ARGB_8888, false) else it }
-                main.post {
-                    // The photo picker reports bare media ids ("1000036113") as names; don't reuse those.
-                    sourceName = name?.substringBeforeLast('.')
-                        ?.takeIf { it.isNotBlank() && !it.all(Char::isDigit) } ?: "image"
-                    sourceIsJpeg = mime.contains("jpeg") || mime.contains("jpg") ||
-                        (name?.lowercase()?.let { it.endsWith(".jpg") || it.endsWith(".jpeg") } == true)
-                    undoStack.clear()
-                    savedUri = null
-                    editor.setImage(bmp)
-                    editor.showSelection = true
-                    refreshUi()
-                }
+                // The photo picker reports bare media ids ("1000036113") as names; don't reuse those.
+                val baseName = name?.substringBeforeLast('.')
+                    ?.takeIf { it.isNotBlank() && !it.all(Char::isDigit) } ?: "image"
+                val isJpeg = mime.contains("jpeg") || mime.contains("jpg") ||
+                    (name?.lowercase()?.let { it.endsWith(".jpg") || it.endsWith(".jpeg") } == true)
+                main.post { onLoaded(JoinImage(bmp, baseName, isJpeg)) }
             } catch (e: Throwable) {
                 main.post {
                     toast("Couldn't open image: ${e.message ?: e.javaClass.simpleName}")
@@ -188,14 +255,10 @@ class MainActivity : Activity() {
     /** Highlight the active mode's button; none while the overlay is hidden. */
     private fun refreshModeButtons() {
         modeButtons.forEach { (m, b) ->
-            val on = editor.showSelection && m == editor.mode
-            val tint = when {
-                !on -> Color.rgb(0x33, 0x33, 0x33)
-                m == EditorView.Mode.TRIM -> Color.rgb(0x02, 0x77, 0xBD)
-                else -> Color.rgb(0xC6, 0x28, 0x28)
-            }
-            b.backgroundTintList = ColorStateList.valueOf(tint)
-            b.setTextColor(if (on) Color.WHITE else Color.rgb(0xBB, 0xBB, 0xBB))
+            tint(
+                b, editor.showSelection && m == editor.mode,
+                if (m == EditorView.Mode.TRIM) Color.rgb(0x02, 0x77, 0xBD) else Color.rgb(0xC6, 0x28, 0x28)
+            )
         }
     }
 
@@ -226,7 +289,7 @@ class MainActivity : Activity() {
             refreshUi()
             return
         }
-        pushUndo(img)
+        pushUndo(Snapshot(img, sourceName, sourceIsJpeg, join = null))
         savedUri = null
         editor.setImage(result, keepView = true, shiftX = shiftX, shiftY = shiftY)
         // Show the result clean; another edit starts only when a mode is chosen.
@@ -234,11 +297,11 @@ class MainActivity : Activity() {
         refreshUi()
     }
 
-    private fun pushUndo(bmp: Bitmap) {
-        undoStack.addLast(bmp)
+    private fun pushUndo(entry: Snapshot) {
+        undoStack.addLast(entry)
         // Keep undo history within about a third of the heap.
         val budget = Runtime.getRuntime().maxMemory() / 3
-        while (undoStack.size > 1 && undoStack.sumOf { it.allocationByteCount.toLong() } > budget) {
+        while (undoStack.size > 1 && undoStack.sumOf { it.bytes } > budget) {
             undoStack.removeFirst()
         }
     }
@@ -246,29 +309,126 @@ class MainActivity : Activity() {
     private fun undo() {
         val prev = undoStack.removeLastOrNull() ?: return
         savedUri = null
-        editor.setImage(prev, keepView = true)
+        sourceName = prev.name
+        sourceIsJpeg = prev.isJpeg
+        if (prev.image != null) editor.setImage(prev.image, keepView = prev.join == null)
+        else editor.clearImage()
         editor.showSelection = false
+        if (prev.join != null) {
+            joining = true
+            joiner.restore(prev.join)
+        }
         refreshUi()
+    }
+
+    // ------------------------------------------------------------------ joining two images
+
+    /** Show the join screen. An image already open in the editor becomes image 1. */
+    private fun startJoin() {
+        joining = true
+        joiner.clear()
+        editor.image?.let { joiner.setImage(0, JoinImage(it, sourceName, sourceIsJpeg)) }
+        refreshUi()
+    }
+
+    /** Leave the join screen; the editor is as it was before. */
+    private fun endJoin() {
+        joining = false
+        joiner.clear()
+        refreshUi()
+    }
+
+    private fun combine() {
+        val plan = joiner.plan() ?: return
+        val state = joiner.state()
+        val images = state.images.filterNotNull()
+        combining = true
+        refreshUi()
+        io.execute {
+            val result = try {
+                ImageOps.join(images.map { it.bitmap }, plan)
+            } catch (e: Throwable) {
+                main.post {
+                    combining = false
+                    toast(
+                        if (e is OutOfMemoryError) "Not enough memory to combine these — try making them smaller"
+                        else "Couldn't combine: ${e.message ?: e.javaClass.simpleName}"
+                    )
+                    refreshUi()
+                }
+                return@execute
+            }
+            main.post {
+                combining = false
+                pushUndo(Snapshot(editor.image, sourceName, sourceIsJpeg, state))
+                savedUri = null
+                sourceName = images[0].name
+                // JPEG only if both were: a PNG may have transparency or sharp text to preserve.
+                sourceIsJpeg = images.all { it.isJpeg }
+                editor.setImage(result)
+                editor.showSelection = false
+                endJoin()
+            }
+        }
     }
 
     private fun refreshUi() {
         val img = editor.image
         val has = img != null
+        editor.visibility = if (joining) View.GONE else View.VISIBLE
+        joiner.visibility = if (joining) View.VISIBLE else View.GONE
+        joiner.isEnabled = !combining
+        editPanel.visibility = editor.visibility
+        joinPanel.visibility = joiner.visibility
+        btnCancel.visibility = joiner.visibility
+        btnApply.setText(if (joining) R.string.combine else R.string.apply)
+
+        enable(btnOpen, !joining)
+        enable(btnUndo, !joining && undoStack.isNotEmpty())
+        enable(btnSave, !joining && has)
+        enable(btnShare, !joining && has)
+        if (joining) {
+            refreshJoinUi()
+            return
+        }
+        txtEmpty.setText(R.string.empty_hint)
         txtEmpty.visibility = if (has) View.GONE else View.VISIBLE
         txtSize.text = if (img != null) "${img.width} × ${img.height}" else ""
         txtInfo.text = editor.describe()
-        btnUndo.isEnabled = undoStack.isNotEmpty()
-        btnSave.isEnabled = has
-        btnShare.isEnabled = has
-        btnReset.isEnabled = has && editor.showSelection
-        btnReset.alpha = if (btnReset.isEnabled) 1f else 0.4f
+        enable(btnReset, has && editor.showSelection)
         refreshModeButtons()
-        btnApply.isEnabled = when (editor.mode) {
+        enable(btnApply, when (editor.mode) {
             EditorView.Mode.TRIM -> editor.trimRect() != null
             else -> editor.cutRange() != null
+        })
+    }
+
+    private fun refreshJoinUi() {
+        txtEmpty.setText(R.string.join_hint)
+        txtEmpty.visibility = if (joiner.isEmpty) View.VISIBLE else View.GONE
+        txtSize.text = ""
+        txtInfo.text = if (combining) "Combining…" else joiner.describe()
+        for ((b, on) in listOf(btnJoinVertical to joiner.vertical, btnJoinHorizontal to !joiner.vertical)) {
+            tint(b, on, Color.rgb(0x7B, 0x1F, 0xA2))
+            enable(b, !combining)
         }
-        btnApply.alpha = if (btnApply.isEnabled) 1f else 0.4f
-        btnUndo.alpha = if (btnUndo.isEnabled) 1f else 0.4f
+        btnJoinImages.forEachIndexed { i, b ->
+            b.text = getString(if (joiner.image(i) == null) R.string.choose_image else R.string.change_image, i + 1)
+            enable(b, !combining)
+        }
+        enable(btnCancel, !combining)
+        enable(btnReset, !combining && joiner.isReady)
+        enable(btnApply, !combining && joiner.isReady)
+    }
+
+    private fun enable(b: Button, on: Boolean) {
+        b.isEnabled = on
+        b.alpha = if (on) 1f else 0.4f
+    }
+
+    private fun tint(b: Button, on: Boolean, color: Int) {
+        b.backgroundTintList = ColorStateList.valueOf(if (on) color else Color.rgb(0x33, 0x33, 0x33))
+        b.setTextColor(if (on) Color.WHITE else Color.rgb(0xBB, 0xBB, 0xBB))
     }
 
     // ------------------------------------------------------------------ saving
@@ -329,5 +489,6 @@ class MainActivity : Activity() {
 
     companion object {
         private const val REQ_PICK = 1
+        private const val REQ_JOIN = 10 // + image index
     }
 }

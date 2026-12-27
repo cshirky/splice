@@ -2,6 +2,10 @@ package com.cshirky.splice
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
 
 /** Pure bitmap operations. All coordinates are in image pixels; ranges are [start, end). */
@@ -29,6 +33,26 @@ object ImageOps {
         val c = Canvas(out)
         if (a > 0) c.drawBitmap(src, Rect(0, 0, a, h), Rect(0, 0, a, h), null)
         if (b < w) c.drawBitmap(src, Rect(b, 0, w, h), Rect(a, 0, out.width, h), null)
+        return out
+    }
+
+    /** Draw [images] into one bitmap as laid out by [plan]. Areas neither image covers are white. */
+    fun join(images: List<Bitmap>, plan: JoinPlan): Bitmap {
+        val out = blank(images[0], plan.width, plan.height)
+        out.setHasAlpha(images.any { it.hasAlpha() })
+        val c = Canvas(out)
+        c.drawColor(Color.WHITE)
+        val clear = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR) }
+        val smooth = Paint(Paint.FILTER_BITMAP_FLAG)
+        images.zip(plan.dst).forEach { (img, dst) ->
+            if (img.hasAlpha()) c.drawRect(dst, clear)
+            // Filtering only blends neighboring pixels, so halve first when shrinking a lot.
+            var src = img
+            while (src.width >= dst.width() * 2 && src.height >= dst.height() * 2) {
+                src = Bitmap.createScaledBitmap(src, src.width / 2, src.height / 2, true)
+            }
+            c.drawBitmap(src, null, dst, smooth)
+        }
         return out
     }
 

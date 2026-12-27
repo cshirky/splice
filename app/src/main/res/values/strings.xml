@@ -8,6 +8,12 @@
     <string name="mode_trim">Trim edges</string>
     <string name="mode_rows">Horizontal</string>
     <string name="mode_cols">Vertical</string>
+    <string name="join">Join</string>
+    <string name="choose_image">Choose image %1$d</string>
+    <string name="change_image">Change image %1$d</string>
+    <string name="cancel">Cancel</string>
+    <string name="combine">Combine</string>
+    <string name="join_hint">Choose two images to join.\n\nVertical: image 1 above image 2.\nHorizontal: image 1 left of image 2.\n\nDrag an image to slide it,\npinch it to resize it,\ndouble-tap to zoom in / fit.</string>
     <string name="reset">Reset</string>
     <string name="apply">Apply</string>
     <string name="empty_hint">Tap Open to choose an image,\nor share a screenshot to Splice.\n\nPinch to zoom, drag to pan,\ndouble-tap to zoom in / fit.</string>

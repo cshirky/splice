@@ -16,7 +16,6 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
-import kotlin.math.sqrt
 
 /**
  * Shows the image with pinch-zoom / pan, and lets the user drag either
@@ -54,9 +53,7 @@ class EditorView(context: Context, attrs: AttributeSet? = null) : View(context, 
     var image: Bitmap? = null
         private set
 
-    // ---- what we actually draw (may be downsampled and/or tiled for huge images) ----
-    private var drawFactor = 1f                 // draw-bitmap px per image px
-    private val tiles = ArrayList<Pair<Bitmap, Rect>>() // bitmap + its position in draw px
+    private var tiled: TiledBitmap? = null     // what we actually draw
 
     // ---- selection, image px ----
     private var trimL = 0f
@@ -78,7 +75,6 @@ class EditorView(context: Context, attrs: AttributeSet? = null) : View(context, 
     private val trimColor = Color.rgb(0x4F, 0xC3, 0xF7)
     private val cutColor = Color.rgb(0xFF, 0x52, 0x52)
 
-    private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val dimPaint = Paint().apply { color = Color.argb(0xA0, 0, 0, 0) }
     private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE; strokeWidth = 2 * dp
@@ -99,7 +95,7 @@ class EditorView(context: Context, attrs: AttributeSet? = null) : View(context, 
      */
     fun setImage(bmp: Bitmap, keepView: Boolean = false, shiftX: Int = 0, shiftY: Int = 0) {
         image = bmp
-        buildTiles(bmp)
+        tiled = TiledBitmap(bmp)
         if (keepView && width > 0) {
             tx += shiftX * scale
             ty += shiftY * scale
@@ -107,6 +103,12 @@ class EditorView(context: Context, attrs: AttributeSet? = null) : View(context, 
         } else {
             fit()
         }
+        resetSelection()
+    }
+
+    fun clearImage() {
+        image = null
+        tiled = null
         resetSelection()
     }
 
@@ -134,7 +136,7 @@ class EditorView(context: Context, attrs: AttributeSet? = null) : View(context, 
 
     fun describe(): String {
         val img = image ?: return "Open an image to begin"
-        if (!showSelection) return "Choose Trim edges, Horizontal or Vertical for another edit"
+        if (!showSelection) return "Choose a mode for another edit"
         return when (mode) {
             Mode.TRIM -> {
                 val r = trimRect()
@@ -187,54 +189,11 @@ class EditorView(context: Context, attrs: AttributeSet? = null) : View(context, 
 
     // ------------------------------------------------------------------ drawing
 
-    private fun buildTiles(bmp: Bitmap) {
-        tiles.clear()
-        // Hardware-accelerated canvases refuse bitmaps over ~100 MB and textures over the
-        // GPU's max size, so very large images (long scrolling screenshots) are drawn from
-        // tiles, downsampled only if they are truly enormous.
-        val maxBytes = 120L * 1024 * 1024
-        val bytes = bmp.width.toLong() * bmp.height * 4
-        drawFactor = if (bytes > maxBytes) sqrt(maxBytes.toDouble() / bytes).toFloat() else 1f
-        val src = if (drawFactor < 1f) Bitmap.createScaledBitmap(
-            bmp, max(1, (bmp.width * drawFactor).toInt()), max(1, (bmp.height * drawFactor).toInt()), true
-        ) else bmp
-
-        val tileSize = 2048
-        if (src.width <= tileSize && src.height <= tileSize) {
-            tiles.add(src to Rect(0, 0, src.width, src.height))
-            return
-        }
-        var y = 0
-        while (y < src.height) {
-            val h = min(tileSize, src.height - y)
-            var x = 0
-            while (x < src.width) {
-                val w = min(tileSize, src.width - x)
-                tiles.add(Bitmap.createBitmap(src, x, y, w, h) to Rect(x, y, x + w, y + h))
-                x += w
-            }
-            y += h
-        }
-    }
-
     override fun onDraw(canvas: Canvas) {
         canvas.drawColor(Color.rgb(0x12, 0x12, 0x12))
         val img = image ?: return
 
-        // Image
-        canvas.save()
-        canvas.translate(tx, ty)
-        val s = scale / drawFactor
-        canvas.scale(s, s)
-        // Crisp pixels when zoomed in, smooth when zoomed out.
-        bitmapPaint.isFilterBitmap = s < 2f
-        val visL = -tx / s; val visT = -ty / s
-        val visR = (width - tx) / s; val visB = (height - ty) / s
-        for ((bmp, r) in tiles) {
-            if (r.right < visL || r.left > visR || r.bottom < visT || r.top > visB) continue
-            canvas.drawBitmap(bmp, r.left.toFloat(), r.top.toFloat(), bitmapPaint)
-        }
-        canvas.restore()
+        tiled?.draw(canvas, tx, ty, scale, width, height)
 
         val il = tx
         val it = ty
