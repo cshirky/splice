@@ -49,7 +49,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
 The app has no dependencies beyond the Kotlin standard library. It supports
-Android 10 (API 29) and later.
+Android 11 (API 30) and later.
 
 ## Code
 
